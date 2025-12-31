@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<title>Sistema de Control y Monitoreo</title>
+
+<style>
+body{
+  margin:0;
+  background:#e5e7eb;
+  font-family:Arial, Helvetica, sans-serif;
+  color:#111;
+}
+
+/* ---------- ENCABEZADO ---------- */
+header{
+  background:linear-gradient(90deg,#c0392b,#0984e3);
+  color:white;
+  padding:18px;
+  text-align:center;
+}
+
+header h1{margin:0;font-size:26px;}
+header h2{margin:6px 0;font-size:16px;}
+header p{margin:3px;font-size:13px;}
+
+/* ---------- CONTENEDOR ---------- */
+.container{
+  padding:20px;
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+}
+
+/* ---------- BOTONES ---------- */
+button{
+  padding:10px 22px;
+  font-size:15px;
+  border:none;
+  border-radius:6px;
+  cursor:pointer;
+  color:white;
+}
+
+.btn-blue{background:#0984e3;}
+.btn-red{background:#c0392b;}
+
+button:hover{opacity:0.85}
+
+/* ---------- TARJETAS ---------- */
+.box{
+  background:#1f2933;
+  color:white;
+  border-radius:10px;
+  padding:16px;
+  box-shadow:0 4px 10px rgba(0,0,0,.2);
+}
+
+/* ---------- FILAS ---------- */
+.row{
+  display:flex;
+  gap:25px;
+  margin-top:25px;
+  flex-wrap:wrap;
+  justify-content:center;
+}
+
+/* ---------- GESTOS ---------- */
+.gesto{
+  display:flex;
+  align-items:center;
+  gap:15px;
+  width:540px;
+}
+
+.value{
+  font-size:30px;
+  font-weight:bold;
+}
+
+canvas{
+  background:black;
+  border-radius:6px;
+}
+
+/* ---------- LED ---------- */
+.led{
+  width:20px;
+  height:20px;
+  border-radius:50%;
+  background:#555;
+  margin:10px auto;
+}
+
+.green{background:#00e676;}
+.red{background:#ff3d00;}
+.orange{background:#ff9100;}
+.blue{background:#00b0ff;}
+
+ul{list-style:none;padding:0;font-size:14px;}
+</style>
+</head>
+
+<body>
+
+<header>
+  <h1>SISTEMA DE CONTROL Y MONITOREO</h1>
+  <h2>Automatización e Instrumentación</h2>
+  <p><b>SISTEMA DE PREDICCIÓN DE FALLOS INDUSTRIALES</b></p>
+  <p>Autores: William Pallo – Christopher Nacimba</p>
+</header>
+
+<div class="container">
+
+<button class="btn-blue" onclick="connect()">Conectar Bluetooth</button>
+<p id="status">Estado: Desconectado</p>
+
+<div class="row">
+
+  <!-- GESTO 1 -->
+  <div class="box gesto">
+    <div>
+      <h3 style="color:#4fc3f7">Gestos 1 – Bobinado</h3>
+      <div class="value" id="g1">0.0000</div>
+      <p>MAX: <span id="g1max">0.0000</span></p>
+    </div>
+    <canvas id="scope1" width="240" height="100"></canvas>
+  </div>
+
+  <!-- GESTO 2 -->
+  <div class="box gesto">
+    <div>
+      <h3 style="color:#69f0ae">Gestos 2 – Rodamiento</h3>
+      <div class="value" id="g2">0.0000</div>
+      <p>MAX: <span id="g2max">0.0000</span></p>
+    </div>
+    <canvas id="scope2" width="240" height="100"></canvas>
+  </div>
+
+</div>
+
+<div class="row">
+
+  <!-- MOTOR -->
+  <div class="box">
+    <h3>CONTROL MOTOR</h3>
+    <button class="btn-blue" onclick="rearme()">REARME</button>
+    <div id="motorLed" class="led"></div>
+    <p id="motorTxt">Motor: OFF</p>
+  </div>
+
+  <!-- LUBRICACIÓN -->
+  <div class="box">
+    <h3>SISTEMA DE LUBRICACIÓN</h3>
+    <button class="btn-blue" onclick="lubOn()">LUBRICAR</button><br><br>
+    <button class="btn-red" onclick="lubOff()">DETENER</button>
+    <div id="lubLed" class="led"></div>
+    <p id="lubTxt">Lubricador: OFF</p>
+  </div>
+
+  <!-- HISTÓRICO -->
+  <div class="box">
+    <h3>Histórico de Fallas</h3>
+    <ul id="historial"></ul>
+  </div>
+
+</div>
+
+</div>
+
+<script>
+let characteristic, rxCharacteristic;
+let g1max=0, g2max=0;
+let buf1=[], buf2=[], hist=[];
+const maxPoints=35;
+
+const g1El=g1, g2El=g2, g1maxEl=g1max, g2maxEl=g2max;
+
+async function connect(){
+  const device = await navigator.bluetooth.requestDevice({
+    filters:[{name:"ESP32_GESTOS"}],
+    optionalServices:["6e400001-b5a3-f393-e0a9-e50e24dcca9e"]
+  });
+  const server = await device.gatt.connect();
+  const service = await server.getPrimaryService("6e400001-b5a3-f393-e0a9-e50e24dcca9e");
+
+  characteristic = await service.getCharacteristic("6e400003-b5a3-f393-e0a9-e50e24dcca9e");
+  rxCharacteristic = await service.getCharacteristic("6e400002-b5a3-f393-e0a9-e50e24dcca9e");
+
+  characteristic.startNotifications();
+  characteristic.addEventListener("characteristicvaluechanged",handleData);
+  status.innerText="Estado: Conectado";
+}
+
+function handleData(e){
+  const p=new TextDecoder().decode(e.target.value).split(",");
+  let g1=parseFloat(p[0].split(":")[1]);
+  let g2=parseFloat(p[1].split(":")[1]);
+  let motor=p[2].split(":")[1];
+  let falla=p[3].split(":")[1];
+
+  g1max=Math.max(g1max,g1);
+  g2max=Math.max(g2max,g2);
+
+  g1El.textContent=g1.toFixed(4);
+  g2El.textContent=g2.toFixed(4);
+  g1maxEl.textContent=g1max.toFixed(4);
+  g2maxEl.textContent=g2max.toFixed(4);
+
+  draw(buf1,g1,"scope1","#4fc3f7");
+  draw(buf2,g2,"scope2","#69f0ae");
+
+  motorLed.className="led";
+  if(motor==="ON"){
+    motorLed.classList.add("green");
+    motorTxt.textContent="Motor: ON";
+  }else{
+    if(falla==="BOBINADO"){motorLed.classList.add("red");addHist("Bobinado");motorTxt.textContent="Falla: Bobinado";}
+    if(falla==="RODAMIENTO"){motorLed.classList.add("orange");addHist("Rodamiento");motorTxt.textContent="Falla: Rodamiento";}
+  }
+}
+
+function draw(buf,v,id,color){
+  buf.push(v*1.8);
+  if(buf.length>maxPoints)buf.shift();
+  const c=document.getElementById(id),x=c.getContext("2d");
+  x.clearRect(0,0,c.width,c.height);
+  x.strokeStyle=color;x.beginPath();
+  buf.forEach((d,i)=>{
+    let px=i*(c.width/maxPoints);
+    let py=c.height-(d*c.height);
+    i?x.lineTo(px,py):x.moveTo(px,py);
+  });
+  x.stroke();
+}
+
+function addHist(t){
+  let h=new Date().toLocaleTimeString()+" → "+t;
+  if(hist[0]!==h){
+    hist.unshift(h); if(hist.length>6)hist.pop();
+    historial.innerHTML=hist.map(e=>`<li>${e}</li>`).join("");
+  }
+}
+
+function rearme(){rxCharacteristic.writeValue(new TextEncoder().encode("REARME"));}
+function lubOn(){rxCharacteristic.writeValue(new TextEncoder().encode("LUB_ON"));lubLed.className="led blue";lubTxt.textContent="Lubricador: ON";}
+function lubOff(){rxCharacteristic.writeValue(new TextEncoder().encode("LUB_OFF"));lubLed.className="led";lubTxt.textContent="Lubricador: OFF";}
+</script>
+
+</body>
+</html>
